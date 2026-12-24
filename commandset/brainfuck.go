@@ -11,34 +11,19 @@ import (
 
 // Brainfuck is totaly brainfuck command set for brainit.
 var Brainfuck = brainit.Cset{
-	LoopCommands: map[brainit.LoopKey]brainit.Exec{
+	ZeroLoops: []brainit.LoopKey{
 		{
 			Begin: '[',
 			End:   ']',
-		}: func(i *brainit.Interpreter) error {
-			if i.GetValue() == 0 {
-				return brainit.ErrExit
-			}
-			return nil
 		},
 	},
+	Effects: map[rune]brainit.Effect{
+		'>': {Move: 1},
+		'<': {Move: -1},
+		'+': {Add: 1},
+		'-': {Add: -1},
+	},
 	Commands: map[rune]brainit.Exec{
-		'>': func(i *brainit.Interpreter) error {
-			i.Next()
-			return nil
-		},
-		'<': func(i *brainit.Interpreter) error {
-			i.Prev()
-			return nil
-		},
-		'+': func(i *brainit.Interpreter) error {
-			i.SetValue(i.GetValue() + 1)
-			return nil
-		},
-		'-': func(i *brainit.Interpreter) error {
-			i.SetValue(i.GetValue() - 1)
-			return nil
-		},
 		'.': func(i *brainit.Interpreter) error {
 			fmt.Printf("%c", i.GetValue())
 			return nil

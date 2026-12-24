@@ -16,8 +16,6 @@ import (
 // ErrExit should throw for exiting loop.
 var ErrExit = errors.New("brainit: exit loop")
 
-var errSkip = errors.New("brainit: not possible case")
-
 // Exec is function signature, usable for add new ones.
 type Exec func(*Interpreter) error
 
@@ -27,51 +25,61 @@ type LoopKey struct {
 	End   rune
 }
 
+// Effect describes a simple command, moves in the memory and then adds to the value.
+// Consecutive effects are merged and loops which only have effects could run in one step.
+type Effect struct {
+	Move int
+	Add  rune
+}
+
 // Cset for commands sets.
 type Cset struct {
 	LoopCommands map[LoopKey]Exec
 	Commands     map[rune]Exec
+	// Effects are faster alternative of Commands.
+	Effects map[rune]Effect
+	// ZeroLoops are faster alternative of LoopCommands, loops run until the current value is zero.
+	ZeroLoops []LoopKey
 }
 
-type stackLoop struct {
-	begin      casset.IElement[rune]
-	end        casset.IElement[rune]
-	stackLoop  []*stackLoop
-	stackUpper *stackLoop
-}
-
-// Interpreter is main struct hold all memory, code, executors and stacks.
+// Interpreter is main struct hold all memory and executors.
 type Interpreter struct {
-	memory       casset.IMemory[rune]
-	recCode      casset.IMemory[rune]
-	currentMem   casset.IElement[rune]
-	currentRec   casset.IElement[rune]
-	stackCurrent *stackLoop
-	executor     map[rune]Exec
-	loopKeys     []LoopKey
+	memory   *casset.Tape[rune]
+	executor map[rune]command
+	loopKeys []LoopKey
 }
 
 // Init is initialize a Interpreter.
 func (i *Interpreter) Init() *Interpreter {
-	i.memory = casset.NewMemory[rune]()
-	i.recCode = casset.NewMemory[rune]()
-
-	i.executor = make(map[rune]Exec)
-	i.currentMem = i.memory.GetFront()
-	i.currentRec = i.recCode.GetFront()
+	i.memory = casset.NewTape[rune]()
+	i.executor = make(map[rune]command)
 
 	return i
 }
 
 // AddCommand for record new function to specific key.
 func (i *Interpreter) AddCommand(key rune, fn Exec) {
-	i.executor[key] = fn
+	i.executor[key] = command{kind: opExec, exec: fn}
 }
 
 // AddLoopCommand for record new function to specific loop keys.
 func (i *Interpreter) AddLoopCommand(begin rune, end rune, fn Exec) {
-	i.executor[begin] = fn
-	i.executor[end] = fn
+	i.addLoop(begin, end, command{kind: opExec, exec: fn})
+}
+
+// AddEffect for record a simple command to specific key.
+func (i *Interpreter) AddEffect(key rune, effect Effect) {
+	i.executor[key] = command{kind: opStep, effect: effect}
+}
+
+// AddZeroLoop for record a loop which runs until the current value is zero.
+func (i *Interpreter) AddZeroLoop(begin rune, end rune) {
+	i.addLoop(begin, end, command{kind: opZeroLoop})
+}
+
+func (i *Interpreter) addLoop(begin rune, end rune, c command) {
+	i.executor[begin] = c
+	i.executor[end] = c
 	i.loopKeys = append(i.loopKeys, LoopKey{
 		Begin: begin,
 		End:   end,
@@ -87,56 +95,39 @@ func (i *Interpreter) AddCommandSet(c Cset) {
 	for key, value := range c.LoopCommands {
 		i.AddLoopCommand(key.Begin, key.End, value)
 	}
+
+	for key, value := range c.Effects {
+		i.AddEffect(key, value)
+	}
+
+	for _, key := range c.ZeroLoops {
+		i.AddZeroLoop(key.Begin, key.End)
+	}
 }
 
 // GetValue is return current value in a current memory.
 func (i *Interpreter) GetValue() rune {
-	return i.currentMem.GetValue()
+	return i.memory.GetValue()
 }
 
 // SetValue is setting a value in a current memory.
 func (i *Interpreter) SetValue(v rune) {
-	i.currentMem.SetValue(v)
-}
-
-func (i *Interpreter) exec(key rune) error {
-	return i.executor[key](i)
-}
-
-func (i *Interpreter) addLoop() *stackLoop {
-	loop := new(stackLoop)
-	loop.stackLoop = make([]*stackLoop, 0)
-	loop.begin = i.currentRec
-
-	if i.stackCurrent != nil {
-		loop.stackUpper = i.stackCurrent
-		i.stackCurrent.stackLoop = append(i.stackCurrent.stackLoop, loop)
-	}
-
-	return loop
+	i.memory.SetValue(v)
 }
 
 // Next is move to next memory area.
 func (i *Interpreter) Next() {
-	i.currentMem = i.currentMem.Next(rune(0))
+	i.memory.Move(1)
 }
 
 // Prev is move to previous memory area.
 func (i *Interpreter) Prev() {
-	i.currentMem = i.currentMem.Prev(rune(0))
+	i.memory.Move(-1)
 }
 
 // ClearMemory erase all mem and set zero of current pointer.
 func (i *Interpreter) ClearMemory() {
 	i.memory.Clear()
-	i.currentMem = i.memory.GetFront()
-}
-
-// clearCodeMemory erase record code memory. Usable in internal.
-func (i *Interpreter) clearCodeMemory() {
-	lastValue := i.recCode.GetBack().GetValue()
-	i.recCode.Clear().GetFront().SetValue(lastValue)
-	i.currentRec = i.recCode.GetFront()
 }
 
 func (i *Interpreter) checkBegin(key rune) bool {
@@ -159,139 +150,60 @@ func (i *Interpreter) checkEnd(key rune) bool {
 	return false
 }
 
-// checkLoop to initialize or change stack.
-func (i *Interpreter) changeStack(key rune) (*stackLoop, error) {
-	var changedStack *stackLoop
-
-	if i.checkBegin(key) {
-		// check end to get info not in a loop
-		if i.stackCurrent == nil || i.stackCurrent.end == nil {
-			// add a new loop and go inside
-			changedStack = i.addLoop()
-		} else if i.stackCurrent.begin != i.currentRec {
-			// find own stack
-			// for nested loops
-			for _, v := range i.stackCurrent.stackLoop {
-				if v.begin == i.currentRec {
-					changedStack = v
-					break
-				}
-			}
-		}
-	} else if i.checkEnd(key) {
-		if i.stackCurrent != nil {
-			// add end info to current stack
-			if i.stackCurrent.end == nil {
-				i.stackCurrent.end = i.currentRec
-			}
-			changedStack = i.stackCurrent.stackUpper
-		} else {
-			// should not possible
-			return nil, errSkip
-		}
-	}
-
-	return changedStack, nil
-}
-
 // Interpret is a runner.
+// Commands outside of loops run immediately, a loop runs after its end is read.
+// If input ends inside of a loop, commands read so far still run.
 // if reader get error other than io.EOF, return it.
 func (i *Interpreter) Interpret(r io.Reader) error {
 	reader := bufio.NewReader(r)
 
-	gotoLoopEnd := false
-
-	var loopStack *stackLoop
-	var changeStack *stackLoop
+	var p program
 
 	for {
 		// read a rune
 		key, _, err := reader.ReadRune()
 		if err != nil {
+			p.closeAll()
+			i.run(p.code)
+
 			if err == io.EOF {
-				break
+				return nil
 			}
+
 			return err
 		}
 
 		// check keyword is exist
-		if _, exist := i.executor[key]; !exist {
+		c, exist := i.executor[key]
+		if !exist {
 			continue
 		}
 
-		// record code
-		if i.stackCurrent != nil {
-			i.currentRec = i.recCode.GetBack().Next(key)
-		} else {
-			i.currentRec.SetValue(key)
-			if i.recCode.Len() > 1 {
-				i.clearCodeMemory()
-			}
-		}
-
-		// inner loop for stacks
-		for {
-			key = i.currentRec.GetValue()
-
-			if changeStack, err = i.changeStack(key); err != nil {
-				break
-			}
-
-			if i.checkBegin(key) {
-				i.stackCurrent = changeStack
-			}
-
-			if gotoLoopEnd {
-				if i.checkEnd(key) {
-					i.stackCurrent = changeStack
-				}
-
-				if loopStack == i.stackCurrent && i.checkEnd(key) {
-					gotoLoopEnd = false
-					loopStack = nil
-				}
-
-				break
-			}
-
-			// run function
-			if err = i.exec(key); err != nil {
-				if err == ErrExit {
-					if i.checkBegin(key) {
-						if i.stackCurrent == nil || i.stackCurrent.end == nil {
-							// go to end of stack
-							gotoLoopEnd = true
-							loopStack = i.stackCurrent.stackUpper
-							break
-						}
-						// inside of stuck
-						// jump to end
-						i.currentRec = i.stackCurrent.end
-					}
-					// end of the stuck exit
-					i.stackCurrent = i.stackCurrent.stackUpper
-
-					// upper stack and cursor is in the end of inner stuck
-				}
-			}
-
-			// check not in the loop read new keys
-			if i.stackCurrent == nil || i.stackCurrent.end == nil {
-				break
-			}
-
-			// return loop begin
-			if err == nil && i.checkEnd(key) {
-				// loop again
-				i.currentRec = i.stackCurrent.begin.GetNextElement()
+		switch {
+		case i.checkBegin(key):
+			p.begin(c)
+		case i.checkEnd(key):
+			if len(p.loops) == 0 {
+				// end without begin
 				continue
 			}
 
-			i.currentRec = i.currentRec.GetNextElement()
+			p.end(c)
+
+			if len(p.loops) == 0 {
+				i.run(p.code)
+				p.code = p.code[:0]
+			}
+		case len(p.loops) == 0:
+			if c.kind == opStep {
+				i.apply(c.effect)
+			} else {
+				_ = c.exec(i)
+			}
+		default:
+			p.add(c)
 		}
 	}
-
-	return nil
 }
 
 // NewInterpreter is helps to initialize new interpreter and return it.

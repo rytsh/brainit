@@ -1,5 +1,5 @@
 module github.com/rytsh/brainit
 
-go 1.24
+go 1.27
 
-require github.com/rytsh/casset v0.3.0
+require github.com/rytsh/casset v0.4.0

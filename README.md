@@ -1,6 +1,5 @@
 # 🄱🅁🄰🄸🄽🄸🅃
 
-[![Go Report Card](https://goreportcard.com/badge/github.com/rytsh/brainit?style=flat-square)](https://goreportcard.com/report/github.com/rytsh/brainit)
 [![License](https://img.shields.io/github/license/rytsh/brainit?color=blue&style=flat-square)](https://raw.githubusercontent.com/rytsh/brainit/master/LICENSE)
 
 Extensible a rune interpreter library.
@@ -31,6 +30,28 @@ import (
     myInterpreter.Interpret(strings.NewReader(prog))
 
     // ....
+```
+
+### Command sets
+
+`Commands` and `LoopCommands` run any function. If a command only moves or adds, describe it with `Effects`, and use `ZeroLoops` for loops which run until the value is zero. The interpreter merges them, so they run much faster.
+
+```go
+var mySet = brainit.Cset{
+    Effects: map[rune]brainit.Effect{
+        '>': {Move: 1},
+        '<': {Move: -1},
+        '+': {Add: 1},
+        '-': {Add: -1},
+    },
+    ZeroLoops: []brainit.LoopKey{{Begin: '[', End: ']'}},
+    Commands: map[rune]brainit.Exec{
+        '.': func(i *brainit.Interpreter) error {
+            fmt.Printf("%c", i.GetValue())
+            return nil
+        },
+    },
+}
 ```
 
 ## Example
