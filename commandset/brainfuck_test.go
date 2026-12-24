@@ -118,12 +118,13 @@ func TestInterpreter_RUNTIME(t *testing.T) {
 
 			resString := "Result:[%v] Wants:[%v]"
 			failed := false
-			if tt.typ == NUM {
+			switch tt.typ {
+			case NUM:
 				resString = fmt.Sprintf(resString, result.num, tt.result)
 				if result.num != tt.result {
 					failed = true
 				}
-			} else if tt.typ == PP {
+			case PP:
 				resString = fmt.Sprintf(resString, result.pp, tt.result)
 				if strings.Compare(result.pp, tt.result) != 0 {
 					fmt.Println(strings.Compare(result.pp, tt.result))

@@ -32,7 +32,9 @@ func BenchmarkPiNumber(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		myInterpreter.ClearMemory()
 		reader := strings.NewReader(piProgram)
-		myInterpreter.Interpret(reader)
+		if err := myInterpreter.Interpret(reader); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -50,7 +52,9 @@ func BenchmarkHelloWorld(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		myInterpreter.ClearMemory()
 		reader := strings.NewReader(helloProgram)
-		myInterpreter.Interpret(reader)
+		if err := myInterpreter.Interpret(reader); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
@@ -68,6 +72,8 @@ func BenchmarkMultiply(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		myInterpreter.ClearMemory()
 		reader := strings.NewReader(multiplyProgram)
-		myInterpreter.Interpret(reader)
+		if err := myInterpreter.Interpret(reader); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

@@ -47,7 +47,7 @@ func read(interpreter *brainit.Interpreter) error {
 			log.Fatal(err.Error())
 		}
 
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 
 		reader = f
 	}
